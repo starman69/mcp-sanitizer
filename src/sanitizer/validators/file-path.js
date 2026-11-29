@@ -46,6 +46,21 @@ const SEVERITY = {
 };
 
 /**
+ * Lower-cased extension of each ":"-separated part of the file name (NTFS
+ * streams), ignoring trailing dots and spaces.
+ * @param {string} filePath - Normalized path
+ * @returns {string[]} Extensions ('' for a part without one)
+ */
+function extensionCandidates (filePath) {
+  const name = filePath.slice(Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1);
+  return name.split(':').map(part => {
+    let end = part.length;
+    while (end > 0 && (part[end - 1] === '.' || part[end - 1] === ' ')) end--;
+    return path.extname(part.slice(0, end)).toLowerCase();
+  });
+}
+
+/**
  * Default configuration for file path validation
  */
 const DEFAULT_CONFIG = {
@@ -232,18 +247,18 @@ class FilePathValidator {
         return result;
       }
 
-      // Check file extension
-      const extension = path.extname(normalizedPath).toLowerCase();
-      result.metadata.extension = extension;
+      // GHSA-3wgf-gpx8-xj7g FIX: check every ":"-segment with trailing dots/spaces
+      // trimmed (Windows drops them), and honour allow-list rejections.
+      const checks = extensionCandidates(normalizedPath)
+        .map(extension => ({ extension, ...this._checkFileExtension(extension) }));
+      const extensionResult = checks.find(c => c.severity === SEVERITY.CRITICAL) ||
+        checks.find(c => !c.isValid) || checks[0];
+      result.metadata.extension = extensionResult.extension;
 
-      const extensionResult = this._checkFileExtension(extension);
       if (!extensionResult.isValid) {
         result.warnings.push(...extensionResult.warnings);
         result.severity = this._getHigherSeverity(result.severity, extensionResult.severity);
-
-        if (extensionResult.severity === SEVERITY.CRITICAL) {
-          return result;
-        }
+        return result;
       }
 
       // If we get here, the path is valid
@@ -306,7 +321,7 @@ class FilePathValidator {
       return {
         isValid: revalidationResult.isValid,
         sanitized: revalidationResult.isValid ? revalidationResult.sanitized : null,
-        warnings: [...warnings, ...revalidationResult.warnings],
+        warnings: [...new Set([...warnings, ...revalidationResult.warnings])],
         severity: this._getHigherSeverity(validationResult.severity, revalidationResult.severity),
         metadata: {
           ...validationResult.metadata,
