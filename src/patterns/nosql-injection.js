@@ -192,6 +192,45 @@ const CASSANDRA_PATTERNS = [
 /**
  * Advanced NoSQL injection detection class
  */
+/**
+ * Linear equivalent of the old checks: a "(...)" group (no ")" inside) holding
+ * two "*", two "+", or "*" ... "|" ... "*"; or three "|" on one line.
+ * @param {string} str - $regex value
+ * @returns {boolean} True if the value looks ReDoS-prone
+ */
+function hasRiskyGroupOrAlternation (str) {
+  let open = false;
+  let stars = 0;
+  let pluses = 0;
+  let starPipeStar = 0; // 0: none, 1: "*", 2: "*|", 3: "*|*"
+  let pipes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str[i];
+    if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') {
+      pipes = 0;
+    } else if (c === '|' && ++pipes >= 3) {
+      return true;
+    }
+    if (c === ')') {
+      if (open && (stars >= 2 || pluses >= 2 || starPipeStar === 3)) return true;
+      open = false;
+      stars = pluses = starPipeStar = 0;
+    } else if (c === '(') {
+      open = true;
+    } else if (open) {
+      if (c === '*') {
+        stars++;
+        if (starPipeStar === 0 || starPipeStar === 2) starPipeStar++;
+      } else if (c === '+') {
+        pluses++;
+      } else if (c === '|' && starPipeStar === 1) {
+        starPipeStar = 2;
+      }
+    }
+  }
+  return false;
+}
+
 class NoSQLValidator {
   constructor (options = {}) {
     this.options = {
@@ -609,20 +648,19 @@ class NoSQLValidator {
   _analyzeRegexComplexity (regex) {
     if (typeof regex !== 'string') return false;
 
-    // Check for nested quantifiers and alternation (ReDoS indicators)
+    // GHSA-4m8h-p24q-xx95 FIX: group/alternation checks are a linear scan; the
+    // former [^)]* and .* regexes backtracked cubically on attacker input.
+    if (hasRiskyGroupOrAlternation(regex)) return true;
+
+    // Fixed-length ReDoS indicators (linear)
     const redosPatterns = [
-      /\([^)]*\*[^)]*\*[^)]*\)/, // Nested quantifiers
-      /\([^)]*\+[^)]*\+[^)]*\)/, // Multiple plus quantifiers
-      /\|.*\|.*\|/, // Multiple alternations
-      /\([^)]*\*[^)]*\|[^)]*\*[^)]*\)/, // Alternation with quantifiers
       /\(\.\*\+\)/, // Potential ReDoS pattern like (.*)+
       /\(\.\+\*\)/, // Another ReDoS pattern
       /\(\w\+\)\+/, // Word character repetition
       /\(\S\+\)\+/, // Non-space repetition
       /\(\.\+\)\+/, // Classic catastrophic backtracking pattern
       /\(\.\*\)\+/, // Another backtracking pattern
-      /\(a\+\)\+b/, // Example from test case
-      /\([^)]*\+[^)]*\+[^)]*\)/ // Complex nested quantifiers
+      /\(a\+\)\+b/ // Example from test case
     ];
 
     return redosPatterns.some(pattern => testRegex(pattern, regex));
