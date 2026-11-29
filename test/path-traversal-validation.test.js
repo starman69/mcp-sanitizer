@@ -139,7 +139,7 @@ describe('Windows system paths and more credential files', () => {
 describe('File extension spellings and allow list (GHSA-3wgf-gpx8-xj7g)', () => {
   const { FilePathValidator, validateFilePath, sanitizeFilePath } = require('../src/index');
 
-  test.each(['payload.bat ', 'payload.bat.', 'payload.bat::$DATA', 'payload.exe . .', 'payload.BAT ..', 'a.txt:b.exe', 'a.txt:b.exe:$DATA'])(
+  test.each(['payload.bat ', 'payload.bat.', 'payload.bat::$DATA', 'payload.exe . .', 'payload.BAT ..', 'a.txt:b.exe', 'a.txt:b.exe:$DATA', 'a.php:b.exe'])(
     'blocked extension spelling %j is rejected by every entry point', async (p) => {
       const r = await new FilePathValidator().validate(p);
       expect(r.isValid).toBe(false);
@@ -157,5 +157,28 @@ describe('File extension spellings and allow list (GHSA-3wgf-gpx8-xj7g)', () => 
 
   test.each(['notes.txt', 'data/report.CSV', 'README', 'notes.txt.bak.txt'])('allowed name still passes: %s', async (p) => {
     expect((await new FilePathValidator().validate(p)).isValid).toBe(true);
+  });
+});
+
+describe('sanitizeFilePath() honours the sanitizer allow list (GHSA-3wgf-gpx8-xj7g)', () => {
+  test('custom allowedFileExtensions', async () => {
+    const s = new MCPSanitizer({ allowedFileExtensions: ['.js'] });
+    await expect(s.sanitizeFilePath('app.js')).resolves.toBe('app.js');
+    await expect(s.sanitizeFilePath('notes.txt')).rejects.toThrow();
+  });
+
+  test.each(['PERMISSIVE', 'DEVELOPMENT'])('%s policy keeps its extensions', async (policy) => {
+    const s = new MCPSanitizer(policy);
+    for (const p of ['data/app.js', 'data/page.html']) {
+      expect(s.sanitize(p, { type: 'file_path' }).blocked).toBe(false);
+      await expect(s.sanitizeFilePath(p)).resolves.toBe(p);
+    }
+  });
+
+  test('applyPolicy() updates the allow list', async () => {
+    const s = new MCPSanitizer();
+    await expect(s.sanitizeFilePath('app.js')).rejects.toThrow();
+    s.applyPolicy('PERMISSIVE');
+    await expect(s.sanitizeFilePath('app.js')).resolves.toBe('app.js');
   });
 });
