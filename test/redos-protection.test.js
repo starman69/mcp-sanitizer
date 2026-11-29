@@ -641,3 +641,28 @@ describe('Bounded detector regexes keep detecting (CodeQL alert 73)', () => {
     expect(Date.now() - start).toBeLessThan(100);
   });
 });
+
+describe('$regex complexity check is linear (GHSA-4m8h-p24q-xx95)', () => {
+  const { detectNoSQLInjection } = require('../src/patterns/nosql-injection');
+  const MCPSanitizer = require('../src/index');
+  const redosRisk = (re) => detectNoSQLInjection({ $regex: re }).vulnerabilities
+    .find(v => v.operator === '$regex').redosRisk;
+
+  test.each([
+    '(' + 'a*'.repeat(4000),
+    '(' + 'a+'.repeat(4000),
+    '(' + 'a*|'.repeat(2700),
+    '|' + 'a'.repeat(8000) + '|'
+  ])('stays fast on pathological $regex %#', (re) => {
+    const start = Date.now();
+    detectNoSQLInjection({ $regex: re });
+    new MCPSanitizer().sanitize(JSON.stringify({ $regex: re }), { type: 'nosql' });
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+
+  test.each(['(a*b*)', '(a+b+)', 'a|b|c|d', '(a*|b*)', '(.*+)', '(a+)+b', '(.+)+', '(x+)+'])(
+    'still flags %s', (re) => expect(redosRisk(re)).toBe(true));
+
+  test.each(['^abc$', '(a*)', '(a+)b+', 'a|b', '(a*)\n|b|', 'a*)(b*'])(
+    'does not flag %s', (re) => expect(redosRisk(re)).toBe(false));
+});

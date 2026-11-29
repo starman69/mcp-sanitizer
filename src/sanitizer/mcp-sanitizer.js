@@ -102,12 +102,7 @@ class MCPSanitizer {
     }
 
     // Initialize validator manager with configuration
-    this.validatorManager = createValidatorManager({
-      filePath: this.options.contextSettings?.filePath || {},
-      url: { allowedProtocols: this.options.allowedProtocols, ...this.options.contextSettings?.url },
-      command: this.options.contextSettings?.command || {},
-      sql: this.options.contextSettings?.sql || {}
-    });
+    this.validatorManager = this._createValidatorManager();
 
     // Performance tracking
     this.stats = {
@@ -392,8 +387,20 @@ class MCPSanitizer {
     this.options = createConfigFromPolicy(policyName, customizations);
 
     // Recreate validator manager with new configuration
-    this.validatorManager = createValidatorManager({
-      filePath: this.options.contextSettings?.filePath || {},
+    this.validatorManager = this._createValidatorManager();
+  }
+
+  /**
+   * Build the validator manager from this.options
+   * @returns {Object} Validator manager
+   * @private
+   */
+  _createValidatorManager () {
+    // GHSA-3wgf-gpx8-xj7g FIX: sanitizeFilePath() honours allowedFileExtensions like sanitize();
+    // [] means "none allowed" here but "no list" to the validator, so keep its default then.
+    const exts = this.options.allowedFileExtensions;
+    return createValidatorManager({
+      filePath: { ...(exts?.length ? { allowedExtensions: exts } : {}), ...this.options.contextSettings?.filePath },
       url: { allowedProtocols: this.options.allowedProtocols, ...this.options.contextSettings?.url },
       command: this.options.contextSettings?.command || {},
       sql: this.options.contextSettings?.sql || {}
